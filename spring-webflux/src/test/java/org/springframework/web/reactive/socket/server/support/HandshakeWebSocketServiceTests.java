@@ -23,16 +23,19 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.lang.Nullable;
 import org.springframework.web.reactive.socket.HandshakeInfo;
 import org.springframework.web.reactive.socket.WebSocketHandler;
 import org.springframework.web.reactive.socket.server.RequestUpgradeStrategy;
 import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.ServerWebInputException;
 import org.springframework.web.testfixture.http.server.reactive.MockServerHttpRequest;
 import org.springframework.web.testfixture.server.MockServerWebExchange;
 import org.springframework.web.testfixture.server.MockWebSession;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.mock;
 
 /**
@@ -41,6 +44,9 @@ import static org.mockito.Mockito.mock;
  * @author Rossen Stoyanchev
  */
 public class HandshakeWebSocketServiceTests {
+
+	private static final String[] SENSITIVE_VALUES = new String[] {"secret-session-id", "secret-token"};
+
 
 	@Test
 	public void sessionAttributePredicate() {
@@ -69,6 +75,50 @@ public class HandshakeWebSocketServiceTests {
 				.containsEntry("a1", "v1")
 				.containsEntry("a3", "v3")
 				.containsEntry("a5", "v5");
+	}
+
+	@Test // CVE-2026-47893
+	public void invalidUpgradeHeaderDoesNotExposeRequestHeaders() {
+		MockServerHttpRequest request = initRequestWithSensitiveHeaders()
+				.header(HttpHeaders.UPGRADE, "h2c")
+				.header(HttpHeaders.CONNECTION, "upgrade")
+				.build();
+
+		assertThatExceptionOfType(ServerWebInputException.class)
+				.isThrownBy(() -> handleRequest(request))
+				.satisfies(ex -> {
+					assertThat(ex.getReason()).isEqualTo("Can \"Upgrade\" only to \"WebSocket\".");
+					assertThat(ex.getMessage()).doesNotContain(SENSITIVE_VALUES);
+				});
+	}
+
+	@Test // CVE-2026-47893
+	public void invalidConnectionHeaderDoesNotExposeRequestHeaders() {
+		MockServerHttpRequest request = initRequestWithSensitiveHeaders()
+				.header(HttpHeaders.UPGRADE, "websocket")
+				.header(HttpHeaders.CONNECTION, "keep-alive")
+				.build();
+
+		assertThatExceptionOfType(ServerWebInputException.class)
+				.isThrownBy(() -> handleRequest(request))
+				.satisfies(ex -> {
+					assertThat(ex.getReason()).isEqualTo("\"Connection\" must be \"upgrade\".");
+					assertThat(ex.getMessage()).doesNotContain(SENSITIVE_VALUES);
+				});
+	}
+
+	private void handleRequest(MockServerHttpRequest request) {
+		MockServerWebExchange exchange = MockServerWebExchange.from(request);
+		HandshakeWebSocketService service = new HandshakeWebSocketService(new TestRequestUpgradeStrategy());
+		service.handleRequest(exchange, mock(WebSocketHandler.class)).block();
+	}
+
+	private MockServerHttpRequest.BaseBuilder<?> initRequestWithSensitiveHeaders() {
+		return MockServerHttpRequest.get("/")
+					.header(HttpHeaders.COOKIE, "JSESSIONID=" + SENSITIVE_VALUES[0])
+					.header(HttpHeaders.AUTHORIZATION, "Bearer " + SENSITIVE_VALUES[1])
+					.header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+					.header("Sec-WebSocket-Version", "13");
 	}
 
 	private MockServerHttpRequest initHandshakeRequest() {
