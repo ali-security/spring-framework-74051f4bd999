@@ -17,6 +17,7 @@
 package org.springframework.web.servlet.resource;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -29,6 +30,7 @@ import org.springframework.cache.concurrent.ConcurrentMapCache;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.lang.Nullable;
 import org.springframework.web.servlet.resource.GzipSupport.GzippedFiles;
 import org.springframework.web.testfixture.servlet.MockHttpServletRequest;
 
@@ -132,6 +134,100 @@ public class EncodedResourceResolverTests {
 
 		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
 		assertThat(resolved.getFilename()).isEqualTo(getResource(file).getFilename());
+	}
+
+	@Test  // gh-CVE-2026-22741
+	public void resolveWithContentCodingAsSubstringIsNotAccepted(GzippedFiles gzippedFiles) {
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+
+		List<String> hostileHeaders = Arrays.asList(
+				"notgzip", "gzipx", "x-gzip", "gzip-9", "\"gzip\"", "not-gzip;q=1",
+				"brotli", "abr", "br-fake", "xbr", "gzipbr");
+
+		for (String header : hostileHeaders) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+			request.addHeader("Accept-Encoding", header);
+
+			Resource actual = encodingChain().resolveResource(request, file, this.locations);
+
+			assertThat(actual.getDescription()).as("Accept-Encoding: %s", header)
+					.isEqualTo(getResource(file).getDescription());
+			assertThat(actual).as("Accept-Encoding: %s", header).isNotInstanceOf(HttpResource.class);
+		}
+	}
+
+	@Test  // gh-CVE-2026-22741
+	public void resolveWithContentCodingAsSubstringDoesNotPoisonCache(GzippedFiles gzippedFiles) {
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+
+		// 1. Attacker sends a coding that merely contains a supported coding
+
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+		request.addHeader("Accept-Encoding", "x-gzip");
+		Resource resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+
+		// 2. Victim sends no Accept-Encoding at all and must not get the encoded variant
+
+		request = new MockHttpServletRequest("GET", "/js/foo.js");
+		resolved = this.resolver.resolveResource(request, file, this.locations);
+
+		assertThat(resolved.getDescription()).isEqualTo(getResource(file).getDescription());
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+	}
+
+	@Test  // gh-CVE-2026-22741
+	public void resolveGzippedWithQualityValuesAndMultipleCodings(GzippedFiles gzippedFiles) {
+		String file = "js/foo.js";
+		gzippedFiles.create(file);
+
+		List<String> acceptedHeaders = Arrays.asList(
+				"gzip", "GZIP", "gzip;q=0.8", "deflate, gzip", "deflate, gzip;q=0.5 , identity",
+				" gzip ; a=b ", "br;q=0.1, gzip;q=0.9");
+
+		for (String header : acceptedHeaders) {
+			MockHttpServletRequest request = new MockHttpServletRequest("GET", "/js/foo.js");
+			request.addHeader("Accept-Encoding", header);
+
+			Resource actual = encodingChain().resolveResource(request, file, this.locations);
+
+			assertThat(actual.getDescription()).as("Accept-Encoding: %s", header)
+					.isEqualTo(getResource(file + ".gz").getDescription());
+			assertThat(actual).as("Accept-Encoding: %s", header).isInstanceOf(HttpResource.class);
+		}
+	}
+
+	@Test  // gh-CVE-2026-22741
+	public void parseAcceptEncoding() {
+		assertThat(parseAcceptEncoding(null)).isEmpty();
+		assertThat(parseAcceptEncoding("")).isEmpty();
+		assertThat(parseAcceptEncoding("   ")).isEmpty();
+		assertThat(parseAcceptEncoding("gzip")).containsExactly("gzip");
+		assertThat(parseAcceptEncoding("GZIP")).containsExactly("gzip");
+		assertThat(parseAcceptEncoding("gzip;q=0.8")).containsExactly("gzip");
+		assertThat(parseAcceptEncoding(" gzip ; a=b  , deflate ,  br  ; c=d "))
+				.containsExactly("gzip", "deflate", "br");
+		assertThat(parseAcceptEncoding("x-gzip")).containsExactly("x-gzip");
+		assertThat(parseAcceptEncoding("notgzip, brotli")).containsExactly("notgzip", "brotli");
+	}
+
+	private static List<String> parseAcceptEncoding(@Nullable String header) {
+		MockHttpServletRequest request = new MockHttpServletRequest("GET", "/");
+		if (header != null) {
+			request.addHeader("Accept-Encoding", header);
+		}
+		return EncodedResourceResolver.parseAcceptEncoding(request);
+	}
+
+	private ResourceResolverChain encodingChain() {
+		List<ResourceResolver> resolvers = new ArrayList<>();
+		resolvers.add(new EncodedResourceResolver());
+		resolvers.add(new PathResourceResolver());
+		return new DefaultResourceResolverChain(resolvers);
 	}
 
 	private Resource getResource(String filePath) {

@@ -163,6 +163,58 @@ public class CachingResourceResolverTests {
 		assertThat(actual).isEqualTo(expected);
 	}
 
+	@Test  // gh-CVE-2026-22741
+	public void resolveResourceAcceptEncodingSubstringNotInCacheKey(GzippedFiles gzippedFiles) {
+
+		String file = "bar.css";
+		gzippedFiles.create(file);
+
+		// A coding that merely contains a supported coding must not contribute to the key
+
+		MockServerWebExchange exchange = MockServerWebExchange.from(
+				get(file).header("Accept-Encoding", "x-gzip, notbr, gzipx"));
+		Resource expected = this.chain.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(this.cache.get(resourceKey(file)).get()).isSameAs(expected);
+		assertThat(this.cache.get(resourceKey(file + "+encoding=gzip"))).isNull();
+		assertThat(this.cache.get(resourceKey(file + "+encoding=br"))).isNull();
+		assertThat(this.cache.get(resourceKey(file + "+encoding=br,gzip"))).isNull();
+	}
+
+	@Test  // gh-CVE-2026-22741
+	public void resolveResourceAcceptEncodingSubstringDoesNotPoisonCache(GzippedFiles gzippedFiles) {
+
+		String file = "bar.css";
+		gzippedFiles.create(file);
+
+		List<ResourceResolver> resolvers = new ArrayList<>();
+		resolvers.add(new CachingResourceResolver(this.cache));
+		resolvers.add(new EncodedResourceResolver());
+		resolvers.add(new PathResourceResolver());
+		ResourceResolverChain chain = new DefaultResourceResolverChain(resolvers);
+
+		// 1. Attacker request: "x-gzip" is not an accepted coding, so no encoded variant
+
+		MockServerWebExchange exchange = MockServerWebExchange.from(
+				get(file).header("Accept-Encoding", "x-gzip"));
+		Resource resolved = chain.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+
+		// 2. The plain cache key must hold the plain resource, not the gzipped variant
+
+		Resource cached = (Resource) this.cache.get(resourceKey(file)).get();
+		assertThat(cached).isNotInstanceOf(HttpResource.class);
+		assertThat(cached).isSameAs(resolved);
+
+		// 3. A victim sending no Accept-Encoding still gets the unencoded resource
+
+		exchange = MockServerWebExchange.from(get(file));
+		resolved = chain.resolveResource(exchange, file, this.locations).block(TIMEOUT);
+
+		assertThat(resolved).isNotInstanceOf(HttpResource.class);
+	}
+
 	@Test
 	public void resolveResourceMatchingEncoding() {
 		Resource resource = Mockito.mock(Resource.class);
