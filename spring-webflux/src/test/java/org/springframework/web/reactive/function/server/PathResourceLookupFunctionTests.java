@@ -123,6 +123,21 @@ public class PathResourceLookupFunctionTests {
 		testEncodedPathTraversal(location, "/resources/%252F%252F%252E%252E%252F%252F%252E%252E/testsecret/secret.txt");
 	}
 
+	@Test // CVE-2026-41843
+	public void protectedDirectoriesAreCaseInsensitive() throws Exception {
+		// Use a location that must never be consulted: i.e. we're only testing upfront validations...
+		Resource location = mock(Resource.class);
+		given(location.createRelative(any())).willThrow(new AssertionError("Resource should not be resolved"));
+
+		testEncodedPathTraversal(location, "/resources/WEB-INF/web.xml");
+		testEncodedPathTraversal(location, "/resources/web-inf/web.xml");
+		testEncodedPathTraversal(location, "/resources/Web-Inf/web.xml");
+		testEncodedPathTraversal(location, "/resources/META-INF/MANIFEST.MF");
+		testEncodedPathTraversal(location, "/resources/meta-inf/manifest.mf");
+		testEncodedPathTraversal(location, "/resources/Meta-Inf/MANIFEST.MF");
+		testEncodedPathTraversal(location, "/resources/%77eb-inf/web.xml");
+	}
+
 	private void testEncodedPathTraversal(Resource location, String requestPath) {
 		PathResourceLookupFunction function = new PathResourceLookupFunction("/resources/**", location);
 		MockServerHttpRequest mockRequest = MockServerHttpRequest

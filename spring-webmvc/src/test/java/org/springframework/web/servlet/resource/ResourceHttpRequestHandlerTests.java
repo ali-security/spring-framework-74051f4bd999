@@ -376,6 +376,15 @@ public class ResourceHttpRequestHandlerTests {
 		testInvalidPath("link/%2E%2E/testsecret/secret.txt", handler);
 		testInvalidPath("link%2F%2E%2E%2Ftestsecret/secret.txt", handler);
 		testInvalidPath("link/%252E%252E/testsecret/secret.txt", handler);
+
+		// CVE-2026-41843: case variants of WEB-INF and META-INF
+		testInvalidPath("/WEB-INF/web.xml", handler);
+		testInvalidPath("/web-inf/web.xml", handler);
+		testInvalidPath("/Web-Inf/web.xml", handler);
+		testInvalidPath("/META-INF/MANIFEST.MF", handler);
+		testInvalidPath("/meta-inf/manifest.mf", handler);
+		testInvalidPath("/Meta-Inf/MANIFEST.MF", handler);
+		testInvalidPath("/%77eb-inf/web.xml", handler);
 	}
 
 	private void testInvalidPath(String requestPath, ResourceHttpRequestHandler handler) throws Exception {

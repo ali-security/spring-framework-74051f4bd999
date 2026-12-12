@@ -24,6 +24,8 @@ import java.util.Map;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
@@ -155,6 +157,40 @@ public class VersionResourceResolverTests {
 		verify(this.versionStrategy, times(1)).getResourceVersion(expected);
 		assertThat(actual).isInstanceOf(HttpResource.class);
 		assertThat(((HttpResource)actual).getResponseHeaders().getETag()).isEqualTo("W/\"" + version + "\"");
+	}
+
+	@ParameterizedTest  // CVE-2026-41843
+	@ValueSource(strings = {
+			"../bar.css",
+			"/../bar.css",
+			"..%2Fbar.css",
+			"%2E%2E/bar.css",
+			"%252E%252E/bar.css",
+			"/WEB-INF/web.xml",
+			"/web-inf/web.xml",
+			"/Web-Inf/web.xml",
+			"/META-INF/MANIFEST.MF",
+			"/meta-inf/manifest.mf",
+			"/Meta-Inf/manifest.mf",
+			"url:/foo.css",
+			"file:/foo.css",
+			""
+	})
+	public void resolveResourceIgnoresInvalidDeVersionedPath(String invalidPath) {
+		String versionFile = "bar-version.css";
+		String version = "version";
+		Resource expected = new ClassPathResource("test/bar.css", getClass());
+		given(this.chain.resolveResource(null, versionFile, this.locations)).willReturn(null);
+		given(this.chain.resolveResource(null, invalidPath, this.locations)).willReturn(expected);
+		given(this.versionStrategy.extractVersion(versionFile)).willReturn(version);
+		given(this.versionStrategy.removeVersion(versionFile, version)).willReturn(invalidPath);
+		given(this.versionStrategy.getResourceVersion(expected)).willReturn(version);
+
+		this.resolver.setStrategyMap(Collections.singletonMap("/**", this.versionStrategy));
+		Resource actual = this.resolver.resolveResourceInternal(null, versionFile, this.locations, this.chain);
+
+		assertThat((Object) actual).isNull();
+		verify(this.chain, never()).resolveResource(null, invalidPath, this.locations);
 	}
 
 	@Test
