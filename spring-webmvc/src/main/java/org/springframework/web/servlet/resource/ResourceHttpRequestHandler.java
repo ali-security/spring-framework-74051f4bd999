@@ -705,6 +705,17 @@ public class ResourceHttpRequestHandler extends WebContentGenerator
 				if (isInvalidPath(decodedPath)) {
 					return true;
 				}
+				if (decodedPath.contains("%")) {
+					// Guard against multiple levels of encoding
+					decodedPath = URLDecoder.decode(decodedPath, "UTF-8");
+					if (isInvalidPath(decodedPath)) {
+						return true;
+					}
+					decodedPath = processPath(decodedPath);
+					if (isInvalidPath(decodedPath)) {
+						return true;
+					}
+				}
 			}
 			catch (IllegalArgumentException ex) {
 				// May not be possible to decode...
@@ -750,7 +761,7 @@ public class ResourceHttpRequestHandler extends WebContentGenerator
 				return true;
 			}
 		}
-		if (path.contains("..") && StringUtils.cleanPath(path).contains("../")) {
+		if (path.contains("../")) {
 			if (logger.isWarnEnabled()) {
 				logger.warn(LogFormatUtils.formatValue(
 						"Path contains \"../\" after call to StringUtils#cleanPath: [" + path + "]", -1, true));

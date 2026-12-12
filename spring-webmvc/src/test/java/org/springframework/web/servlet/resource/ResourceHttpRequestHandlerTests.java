@@ -363,6 +363,19 @@ public class ResourceHttpRequestHandlerTests {
 		testInvalidPath("/%2E%2E/testsecret/secret.txt", handler);
 		testInvalidPath("/%2E%2E/testsecret/secret.txt", handler);
 		testInvalidPath("%2F%2F%2E%2E%2F%2F%2E%2E" + secretPath, handler);
+
+		// gh-33195: doubly encoded path traversal
+		testInvalidPath("%252E%252E/testsecret/secret.txt", handler);
+		testInvalidPath("/%252E%252E/testsecret/secret.txt", handler);
+		testInvalidPath("%252E%252E%252Ftestsecret/secret.txt", handler);
+		testInvalidPath("%252F%252F%252E%252E%252F%252F%252E%252E" + secretPath, handler);
+
+		// "../" within the location may still escape it via a symbolic link
+		testInvalidPath("link/../testsecret/secret.txt", handler);
+		testInvalidPath("/link/../testsecret/secret.txt", handler);
+		testInvalidPath("link/%2E%2E/testsecret/secret.txt", handler);
+		testInvalidPath("link%2F%2E%2E%2Ftestsecret/secret.txt", handler);
+		testInvalidPath("link/%252E%252E/testsecret/secret.txt", handler);
 	}
 
 	private void testInvalidPath(String requestPath, ResourceHttpRequestHandler handler) throws Exception {
